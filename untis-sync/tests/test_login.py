@@ -74,3 +74,32 @@ def test_sperre_nach_fehlversuchen(locked):
 def test_secret_key_bleibt_gleich():
     assert config.get_secret_key() == config.get_secret_key() == appmod.app.secret_key
     assert os.path.exists(config.SECRET_KEY_PATH)
+
+
+# ------------------------------------------- abgelaufene Google-Anmeldung ----
+
+def test_abgelaufener_token_wird_erkannt(monkeypatch):
+    import gcal
+    from google.auth.exceptions import RefreshError
+    from google.oauth2.credentials import Credentials
+    monkeypatch.setattr(config, "APP_PASSWORD", "")
+    gcal._last_auth_error = None
+    with open(config.TOKEN_PATH, "w") as f:
+        f.write('{"token": "alt", "refresh_token": "r", "token_uri": "https://oauth2.googleapis.com/token",'
+                ' "client_id": "c", "client_secret": "s", "expiry": "2020-01-01T00:00:00Z"}')
+
+    def boom(self, request):
+        raise RefreshError("invalid_grant: Token has been expired or revoked.")
+    monkeypatch.setattr(Credentials, "refresh", boom)
+    monkeypatch.setattr(appmod, "_fetch_lessons", lambda ws, end: ([], [], []))
+
+    r = appmod.run_sync("test")
+    assert not r["ok"] and "abgelaufen" in r["error"] and "Unerwarteter" not in r["error"]
+    assert not os.path.exists(config.TOKEN_PATH) and os.path.exists(config.TOKEN_PATH + ".invalid")
+    st = appmod.app.test_client().get("/api/status").get_json()
+    assert st["google_connected"] is False and "abgelaufen" in st["google_auth_error"]
+
+    # Nach dem Neustart (Modulzustand weg) weiterhin erkannt
+    gcal._last_auth_error = None
+    assert "abgelaufen" in gcal.last_auth_error()
+    os.remove(config.TOKEN_PATH + ".invalid")

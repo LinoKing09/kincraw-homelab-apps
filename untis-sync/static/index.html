@@ -589,7 +589,7 @@ function render(s) {
   $("sub").textContent = `${s.untis_school || "WebUntis"} → Google Kalender`;
   const chips = [
     [s.untis_configured, s.untis_configured ? "WebUntis bereit" : "WebUntis-Daten fehlen (.env)"],
-    [s.google_connected, s.google_connected ? "Google verbunden" : "Google nicht verbunden"],
+    [s.google_connected, s.google_connected ? "Google verbunden" : (s.google_auth_error ? "Google-Anmeldung abgelaufen" : "Google nicht verbunden")],
   ];
   let html = chips.map(([ok, t]) => `<span class="chip ${ok ? "ok" : "bad"}">${t}</span>`).join("");
   html += `<span class="chip">Label „${esc(s.label)}“</span>`;
@@ -612,7 +612,8 @@ function render(s) {
     const st = last.stats || {};
     $("sA").textContent = st.added ?? "–"; $("sU").textContent = st.updated ?? "–";
     $("sN").textContent = st.unchanged ?? "–"; $("sD").textContent = st.deleted ?? "–";
-    if (!last.ok) showMsg(last.error);
+    if (s.google_auth_error) showMsg(s.google_auth_error + " Tippe oben auf „Mit Google verbinden“.", "warn");
+    else if (!last.ok) showMsg(last.error);
     else if (st.label_missing) showMsg(`Label „${s.label}“ wurde auf dem Kalender „${s.calendar}“ nicht gefunden – die Termine haben eine Ersatzfarbe bekommen.`, "warn");
     else showMsg("");
   }

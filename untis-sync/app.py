@@ -310,6 +310,7 @@ def status():
     return jsonify({
         "password_enabled": bool(config.APP_PASSWORD),
         "google_connected": gcal.is_connected(),
+        "google_auth_error": None if gcal.is_connected() else gcal.last_auth_error(),
         "untis_configured": config.untis_configured(),
         "untis_school": config.UNTIS_SCHOOL,
         "calendar": config.CALENDAR_ID,

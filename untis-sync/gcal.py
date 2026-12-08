@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, time as dtime
 from zoneinfo import ZoneInfo
 
 import requests
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
@@ -35,6 +36,20 @@ class SyncError(Exception):
     pass
 
 
+REAUTH_MESSAGE = ("Die Google-Anmeldung ist abgelaufen oder wurde widerrufen. "
+                  "Bitte neu mit Google verbinden.")
+
+
+class ReauthRequired(SyncError):
+    """Google akzeptiert den gespeicherten Token nicht mehr (z. B. invalid_grant)."""
+
+    def __init__(self, message: str = REAUTH_MESSAGE):
+        super().__init__(message)
+
+
+_last_auth_error = None   # Grund, warum zuletzt neu verbunden werden musste
+
+
 # ================================================================ Auth ====
 
 def _client_info():
@@ -47,6 +62,8 @@ def _client_info():
 
 
 def _save_creds(creds):
+    global _last_auth_error
+    _last_auth_error = None
     os.makedirs(config.DATA_DIR, exist_ok=True)
     tmp = config.TOKEN_PATH + ".tmp"
     with open(tmp, "w") as f:
@@ -61,6 +78,24 @@ def _load_creds():
         return Credentials.from_authorized_user_file(config.TOKEN_PATH, config.SCOPES)
     except (ValueError, json.JSONDecodeError):
         return None
+
+
+def invalidate_token(reason: str = REAUTH_MESSAGE):
+    """Ungültigen Token beiseitelegen (als token.json.invalid), damit Auto-Sync
+    und Oberfläche nicht bei jedem Aufruf erneut daran scheitern."""
+    global _last_auth_error
+    _last_auth_error = reason
+    if os.path.exists(config.TOKEN_PATH):
+        os.replace(config.TOKEN_PATH, config.TOKEN_PATH + ".invalid")
+
+
+def last_auth_error():
+    if _last_auth_error:
+        return _last_auth_error
+    # auch nach einem Neustart erkennen, dass zuletzt ein Token ungültig war
+    if not os.path.exists(config.TOKEN_PATH) and os.path.exists(config.TOKEN_PATH + ".invalid"):
+        return REAUTH_MESSAGE
+    return None
 
 
 def is_connected() -> bool:
@@ -130,7 +165,13 @@ def get_service():
     if not creds:
         raise SyncError("Nicht mit Google verbunden.")
     if not creds.valid and creds.refresh_token:
-        creds.refresh(Request())
+        # Lehnt Google den Refresh-Token ab (abgelaufen/widerrufen), Token
+        # beiseitelegen. Netzwerkfehler (TransportError) gehen unverändert weiter.
+        try:
+            creds.refresh(Request())
+        except RefreshError as e:
+            invalidate_token()
+            raise ReauthRequired() from e
         _save_creds(creds)
     # static_discovery=False: aktuelles Discovery-Dokument (nötig für eventLabelId)
     return build("calendar", "v3", credentials=creds,
